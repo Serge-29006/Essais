@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Échiquier 3D — Three.js</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1a1c22; font-family: Inter, system-ui, sans-serif; }
+  #info {
+    position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+    color: #e5e7eb; background: rgba(0,0,0,.45); padding: 10px 18px;
+    border-radius: 10px; font-size: 14px; pointer-events: none; text-align: center;
+  }
+</style>
+</head>
+<body>
+<div id="info">Glissez pour faire tourner la caméra · Molette pour zoomer<br />
+Clic sur une pièce pour la sélectionner, puis sur une case pour la déplacer (règles de base)</div>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+               "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ---------- Scène ----------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a1c22);
+scene.fog = new THREE.Fog(0x1a1c22, 30, 60);
+
+const camera = new THREE.PerspectiveCamera(45, innerWidth/innerHeight, 0.1, 200);
+camera.position.set(0, 10, 13);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI / 2.1;
+controls.minDistance = 6;
+controls.maxDistance = 30;
+controls.target.set(0, 0, 0);
+
+// ---------- Lumières ----------
+scene.add(new THREE.AmbientLight(0xffffff, 0.45));
+const dir = new THREE.DirectionalLight(0xffffff, 1.1);
+dir.position.set(8, 14, 6);
+dir.castShadow = true;
+dir.shadow.mapSize.set(2048, 2048);
+dir.shadow.camera.left = -12; dir.shadow.camera.right = 12;
+dir.shadow.camera.top = 12; dir.shadow.camera.bottom = -12;
+scene.add(dir);
+const warm = new THREE.PointLight(0xffd9a0, 0.5, 40);
+warm.position.set(-8, 8, -6);
+scene.add(warm);
+
+// ---------- Plateau ----------
+const SQ = 1;
+const boardGroup = new THREE.Group();
+scene.add(boardGroup);
+
+const darkMat = new THREE.MeshStandardMaterial({ color: 0x3a2b20, roughness: 0.35, metalness: 0.15 });
+const lightMat = new THREE.MeshStandardMaterial({ color: 0xd9c9a3, roughness: 0.35, metalness: 0.15 });
+const frameMat = new THREE.MeshStandardMaterial({ color: 0x241a12, roughness: 0.5 });
+
+const boardBase = new THREE.Mesh(new THREE.BoxGeometry(8 * SQ + 1.2, 0.5, 8 * SQ + 1.2), frameMat);
+boardBase.position.y = -0.25;
+boardBase.castShadow = boardBase.receiveShadow = true;
+boardGroup.add(boardBase);
+
+const tiles = new Map(); // "x,z" -> mesh
+const tileGeo = new THREE.BoxGeometry(SQ * 0.98, 0.12, SQ * 0.98);
+for (let x = 0; x < 8; x++) {
+  for (let z = 0; z < 8; z++) {
+    const dark = (x + z) % 2 === 0;
+    const tile = new THREE.Mesh(tileGeo, dark ? darkMat : lightMat);
+    tile.position.set((x - 3.5) * SQ, 0.06, (z - 3.5) * SQ);
+    tile.receiveShadow = true;
+    tile.userData = { x, z };
+    boardGroup.add(tile);
+    tiles.set(x + ',' + z, tile);
+  }
+}
+
+// ---------- Pièces ----------
+const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf0ece1, roughness: 0.25, metalness: 0.05 });
+const blackMat = new THREE.MeshStandardMaterial({ color: 0x2b2b30, roughness: 0.35, metalness: 0.2 });
+
+function lathe(points, material) {
+  const shape = points.map(p => new THREE.Vector2(p[0], p[1]));
+  const geo = new THREE.LatheGeometry(shape, 48);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.castShadow = true;
+  return mesh;
+}
+
+const baseProfile = (h, r) => [[0,0],[r*0.9,0],[r,0.06],[r*0.85,h*0.12],[r*0.55,h*0.35],[r*0.5,h*0.55],[r*0.62,h*0.72],[r*0.62,h*0.8],[0,h*0.8]];
+const capProfile = (r) => [[r*0.5,0],[r*0.55,0.05],[r*0.42,0.1],[r*0.1,0.14],[0,0.15]];
+
+function buildPawn(m) {
+  const g = new THREE.Group();
+  g.add(lathe(baseProfile(0.55, 0.28), m));
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 24, 16), m);
+  head.position.y = 0.68; head.castShadow = true;
+  g.add(head);
+  return g;
+}
+function buildRook(m) {
+  const g = new THREE.Group();
+  g.add(lathe(baseProfile(0.7, 0.32), m));
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.2, 24), m);
+  top.position.y = 0.78; top.castShadow = true;
+  g.add(top);
+  for (let i = 0; i < 4; i++) {
+    const c = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.18, 0.1), m);
+    const a = i * Math.PI / 2;
+    c.position.set(Math.cos(a) * 0.22, 0.96, Math.sin(a) * 0.22);
+    c.castShadow = true;
+    g.add(c);
+  }
+  return g;
+}
+function buildKnight(m) {
+  const g = new THREE.Group();
+  g.add(lathe(baseProfile(0.45, 0.32), m));
+  const neck = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.5, 0.28), m);
+  neck.position.set(0.02, 0.62, 0); neck.rotation.z = -0.18; neck.castShadow = true;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 0.32), m);
+  head.position.set(0.12, 0.86, 0); head.castShadow = true;
+  g.add(neck, head);
+  return g;
+}
+function buildBishop(m) {
+  const g = new THREE.Group();
+  g.add(lathe(baseProfile(0.85, 0.3), m));
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.35, 24), m);
+  head.position.y = 1.0; head.castShadow = true;
+  g.add(head);
+  return g;
+}
+function buildQueen(m) {
+  const g = new THREE.Group();
+  g.add(lathe(baseProfile(1.05, 0.34), m));
+  const crown = new THREE.Mesh(new THREE.SphereGeometry(0.16, 24, 16), m);
+  crown.position.y = 1.18; crown.castShadow = true;
+  g.add(crown);
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3;
+    const s = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), m);
+    s.position.set(Math.cos(a) * 0.17, 1.22, Math.sin(a) * 0.17);
+    g.add(s);
+  }
+  return g;
+}
+function buildKing(m) {
+  const g = new THREE.Group();
+  g.add(lathe(baseProfile(1.1, 0.34), m));
+  const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.3, 0.08), m);
+  const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.08), m);
+  crossV.position.y = 1.35; crossH.position.y = 1.38;
+  crossV.castShadow = crossH.castShadow = true;
+  g.add(crossV, crossH);
+  return g;
+}
+const builders = { p: buildPawn, r: buildRook, n: buildKnight, b: buildBishop, q: buildQueen, k: buildKing };
+
+// ---------- État du jeu ----------
+const START = [
+  ['r','n','b','q','k','b','n','r'],
+  ['p','p','p','p','p','p','p','p'],
+  [null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null],
+  ['p','p','p','p','p','p','p','p'],
+  ['r','n','b','q','k','b','n','r'],
+];
+const board = [];
+for (let z = 0; z < 8; z++) {
+  board[z] = [];
+  for (let x = 0; x < 8; x++) {
+    const t = START[z][x];
+    if (!t) { board[z][x] = null; continue; }
+    const color = z < 2 ? 'black' : 'white';
+    const mat = color === 'white' ? whiteMat : blackMat;
+    const mesh = builders[t](mat);
+    mesh.userData = { type: t, color };
+    board[z][x] = mesh;
+    placeMesh(mesh, x, z);
+    boardGroup.add(mesh);
+  }
+}
+function placeMesh(mesh, x, z) {
+  mesh.position.set((x - 3.5) * SQ, 0.12, (z - 3.5) * SQ);
+}
+
+// ---------- Déplacement (règles de base) ----------
+const whiteTurn = { v: true };
+let selected = null; // {x, z, mesh}
+const highlightMat = new THREE.MeshStandardMaterial({ color: 0x7dd87d, transparent: true, opacity: 0.55 });
+const selectMat = new THREE.MeshStandardMaterial({ color: 0xf7d97d, transparent: true, opacity: 0.6 });
+const overlays = [];
+function clearOverlays() {
+  overlays.forEach(o => { boardGroup.remove(o); o.material.dispose(); });
+  overlays.length = 0;
+}
+function addOverlay(x, z, mat) {
+  const tile = tiles.get(x + ',' + z);
+  if (!tile) return;
+  const m = new THREE.Mesh(tileGeo, mat);
+  m.position.copy(tile.position).setY(0.13);
+  boardGroup.add(m);
+  overlays.push(m);
+}
+
+function inB(x, z) { return x >= 0 && x < 8 && z >= 0 && z < 8; }
+function pseudoMoves(x, z) {
+  const p = board[z][x];
+  if (!p) return [];
+  const { type, color } = p.userData;
+  const dirZ = color === 'white' ? -1 : 1;
+  const res = [];
+  const push = (nx, nz) => {
+    if (!inB(nx, nz)) return false;
+    const t = board[nz][nx];
+    if (!t) { res.push([nx, nz]); return true; }
+    if (t.userData.color !== color) res.push([nx, nz]);
+    return false;
+  };
+  const ray = (dx, dz) => {
+    let nx = x + dx, nz = z + dz;
+    while (push(nx, nz) && !board[nz]?.[nx]) { nx += dx; nz += dz; }
+  };
+  if (type === 'p') {
+    if (inB(x, z + dirZ) && !board[z + dirZ][x]) {
+      res.push([x, z + dirZ]);
+      const startZ = color === 'white' ? 6 : 1;
+      if (z === startZ && !board[z + 2 * dirZ][x]) res.push([x, z + 2 * dirZ]);
+    }
+    for (const dx of [-1, 1]) {
+      const nx = x + dx, nz = z + dirZ;
+      if (inB(nx, nz) && board[nz][nx] && board[nz][nx].userData.color !== color) res.push([nx, nz]);
+    }
+  } else if (type === 'n') {
+    for (const [dx, dz] of [[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]]) push(x + dx, z + dz);
+  } else if (type === 'k') {
+    for (const dx of [-1,0,1]) for (const dz of [-1,0,1]) if (dx || dz) push(x + dx, z + dz);
+  } else if (type === 'r') {
+    [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dx, dz]) => ray(dx, dz));
+  } else if (type === 'b') {
+    [[1,1],[1,-1],[-1,1],[-1,-1]].forEach(([dx, dz]) => ray(dx, dz));
+  } else if (type === 'q') {
+    [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]].forEach(([dx, dz]) => ray(dx, dz));
+  }
+  return res;
+}
+
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+function onPointerDown(ev) {
+  const r = renderer.domElement.getBoundingClientRect();
+  pointer.x = ((ev.clientX - r.left) / r.width) * 2 - 1;
+  pointer.y = -((ev.clientY - r.top) / r.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+
+  // pièce ?
+  const meshes = board.flat().filter(Boolean);
+  const hits = raycaster.intersectObjects(meshes, true);
+  if (hits.length) {
+    let obj = hits[0].object;
+    while (obj && !obj.userData.type) obj = obj.parent;
+    if (obj) {
+      const x = Math.round(obj.position.x / SQ + 3.5);
+      const z = Math.round(obj.position.z / SQ + 3.5);
+      const piece = board[z][x];
+      const isWhite = piece.userData.color === 'white';
+      if (isWhite === whiteTurn.v) {
+        clearOverlays();
+        selected = { x, z, mesh: piece };
+        addOverlay(x, z, selectMat);
+        pseudoMoves(x, z).forEach(([mx, mz]) => addOverlay(mx, mz, highlightMat));
+        return;
+      }
+    }
+  }
+  // case ?
+  const tileHits = raycaster.intersectObjects([...tiles.values()]);
+  if (tileHits.length && selected) {
+    const { x, z } = tileHits[0].object.userData;
+    const legal = pseudoMoves(selected.x, selected.z).some(([mx, mz]) => mx === x && mz === z);
+    if (legal) {
+      const piece = board[selected.z][selected.x];
+      const captured = board[z][x];
+      if (captured) boardGroup.remove(captured);
+      board[selected.z][selected.x] = null;
+      board[z][x] = piece;
+      placeMesh(piece, x, z);
+      whiteTurn.v = !whiteTurn.v;
+      info.textContent = 'Au tour des ' + (whiteTurn.v ? 'blancs' : 'noirs');
+    }
+    clearOverlays();
+    selected = null;
+  } else if (!hits.length) {
+    clearOverlays();
+    selected = null;
+  }
+}
+renderer.domElement.addEventListener('pointerdown', onPointerDown);
+
+const info = document.getElementById('info');
+info.insertAdjacentHTML('beforeend', '<br />Au tour des blancs');
+
+// ---------- Animation ----------
+function animate(t) {
+  requestAnimationFrame(animate);
+  // légère lévitation de la pièce sélectionnée
+  if (selected) {
+    const base = 0.12;
+    selected.mesh.position.y = base + 0.15 + Math.sin(t * 0.005) * 0.05;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate(0);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
