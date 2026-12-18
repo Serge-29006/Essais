@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lune — Vue depuis la surface</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { overflow: hidden; background: #000; }
+    canvas { display: block; }
+    #info {
+      position: absolute;
+      top: 20px;
+      left: 20px;
+      color: #8a8a8a;
+      font-family: 'Courier New', monospace;
+      font-size: 14px;
+      pointer-events: none;
+      text-shadow: 0 0 10px rgba(255,255,255,0.3);
+    }
+    #info h1 { font-size: 24px; margin-bottom: 8px; color: #fff; }
+    #info p { opacity: 0.7; }
+  </style>
+</head>
+<body>
+  <div id="info">
+    <h1>LUNE</h1>
+    <p>Surface lunaire · Terre visible depuis la lune</p>
+  </div>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+
+    // Scène
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+
+    // Caméra
+    const camera = new THREE.PerspectiveCamera(
+      60,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      2000
+    );
+    camera.position.set(0, 2, 8);
+    camera.lookAt(0, 1, 0);
+
+    // Renderer
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    // ===== LUMIÈRE =====
+    // Soleil (lumière directionnelle dure, comme sur la lune)
+    const sun = new THREE.DirectionalLight(0xfff5e6, 3);
+    sun.position.set(-50, 30, 20);
+    sun.castShadow = true;
+    sun.shadow.mapSize.width = 2048;
+    sun.shadow.mapSize.height = 2048;
+    sun.shadow.camera.near = 0.5;
+    sun.shadow.camera.far = 200;
+    sun.shadow.camera.left = -50;
+    sun.shadow.camera.right = 50;
+    sun.shadow.camera.top = 50;
+    sun.shadow.camera.bottom = -50;
+    scene.add(sun);
+
+    // Lumière d'ambiance très faible (réverbération depuis la Terre)
+    const earthShine = new THREE.DirectionalLight(0x4a6fa5, 0.15);
+    earthShine.position.set(30, 10, -40);
+    scene.add(earthShine);
+
+    // ===== TERRE DANS LE CIEL =====
+    const earthGeometry = new THREE.SphereGeometry(15, 64, 64);
+    const earthMaterial = new THREE.MeshBasicMaterial({ color: 0x2a5a8a });
+    const earth = new THREE.Mesh(earthGeometry, earthMaterial);
+    earth.position.set(-80, 60, -150);
+    scene.add(earth);
+
+    // Atmosphère terrestre (halo bleu)
+    const atmosphereGeometry = new THREE.SphereGeometry(16, 64, 64);
+    const atmosphereMaterial = new THREE.MeshBasicMaterial({
+      color: 0x4a9eff,
+      transparent: true,
+      opacity: 0.15,
+      side: THREE.BackSide
+    });
+    const atmosphere = new THREE.Mesh(atmosphereGeometry, atmosphereMaterial);
+    atmosphere.position.copy(earth.position);
+    scene.add(atmosphere);
+
+    // ===== PAYSAGE LUNAIRE =====
+    // Générateur de terrain lunaire avec cratères
+    function createLunarTerrain() {
+      const geometry = new THREE.PlaneGeometry(200, 200, 128, 128);
+      geometry.rotateX(-Math.PI / 2);
+
+      const positions = geometry.attributes.position;
+      for (let i = 0; i < positions.count; i++) {
+        const x = positions.getX(i);
+        const z = positions.getZ(i);
+
+        // Bruit de Perthlin pour le relief de base
+        let height = 0;
+        height += Math.sin(x * 0.1) * Math.cos(z * 0.1) * 2;
+        height += Math.sin(x * 0.3 + z * 0.2) * 0.5;
+        height += Math.sin(x * 0.05) * Math.cos(z * 0.08) * 3;
+
+        // Cratères
+        const craters = [
+          { x: -20, z: -15, r: 8, depth: 3 },
+          { x: 15, z: 10, r: 12, depth: 4 },
+          { x: -35, z: 25, r: 6, depth: 2 },
+          { x: 30, z: -30, r: 10, depth: 3.5 },
+          { x: 5, z: -40, r: 7, depth: 2.5 },
+        ];
+
+        for (const c of craters) {
+          const dist = Math.sqrt((x - c.x) ** 2 + (z - c.z) ** 2);
+          if (dist < c.r) {
+            const t = dist / c.r;
+            // Profil de cratère : dépression au centre, bord surélevé
+            if (t < 0.7) {
+              height -= c.depth * (1 - t / 0.7);
+            } else if (t < 1.0) {
+              height += c.depth * 0.3 * Math.sin((t - 0.7) / 0.3 * Math.PI);
+            }
+          }
+        }
+
+        positions.setY(i, height);
+      }
+
+      geometry.computeVertexNormals();
+
+      const material = new THREE.MeshStandardMaterial({
+        color: 0x8a8a8a,
+        roughness: 0.95,
+        metalness: 0.05,
+        flatShading: true
+      });
+
+      const terrain = new THREE.Mesh(geometry, material);
+      terrain.receiveShadow = true;
+      terrain.castShadow = true;
+      return terrain;
+    }
+
+    const terrain = createLunarTerrain();
+    scene.add(terrain);
+
+    // ===== ROCHERS LUNAIRES =====
+    function createRock(x, z, scale) {
+      const geometry = new THREE.DodecahedronGeometry(scale, 0);
+      const positions = geometry.attributes.position;
+      for (let i = 0; i < positions.count; i++) {
+        positions.setX(i, positions.getX(i) * (0.8 + Math.random() * 0.4));
+        positions.setY(i, positions.getY(i) * (0.6 + Math.random() * 0.3));
+        positions.setZ(i, positions.getZ(i) * (0.8 + Math.random() * 0.4));
+      }
+      geometry.computeVertexNormals();
+
+      const material = new THREE.MeshStandardMaterial({
+        color: 0x6a6a6a,
+        roughness: 1.0,
+        metalness: 0.0,
+        flatShading: true
+      });
+
+      const rock = new THREE.Mesh(geometry, material);
+      rock.position.set(x, scale * 0.3, z);
+      rock.rotation.set(
+        Math.random() * Math.PI,
+        Math.random() * Math.PI,
+        Math.random() * Math.PI
+      );
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      return rock;
+    }
+
+    // Dispersion de rochers
+    const rockPositions = [
+      [-5, 2, 0.8], [8, -3, 1.2], [-12, 5, 0.6], [3, 8, 1.0],
+      [-8, -8, 0.9], [15, 2, 1.5], [-18, -2, 0.7], [10, 12, 1.1],
+      [0, -12, 0.5], [-25, 10, 1.3], [20, -15, 0.8], [5, 15, 0.6]
+    ];
+    rockPositions.forEach(([x, z, s]) => {
+      scene.add(createRock(x, z, s));
+    });
+
+    // ===== ÉTOILES =====
+    function createStars() {
+      const geometry = new THREE.BufferGeometry();
+      const vertices = [];
+      for (let i = 0; i < 2000; i++) {
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        const r = 500;
+        vertices.push(
+          r * Math.sin(phi) * Math.cos(theta),
+          r * Math.sin(phi) * Math.sin(theta),
+          r * Math.cos(phi)
+        );
+      }
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+      const material = new THREE.PointsMaterial({
+        color: 0xffffff,
+        size: 1.5,
+        sizeAttenuation: true
+      });
+      return new THREE.Points(geometry, material);
+    }
+    scene.add(createStars());
+
+    // ===== CONTRÔLES =====
+    let targetX = 0, targetY = 2, targetZ = 8;
+    let currentX = 0, currentY = 2, currentZ = 8;
+
+    window.addEventListener('mousemove', (e) => {
+      const mouseX = (e.clientX / window.innerWidth - 0.5) * 2;
+      const mouseY = (e.clientY / window.innerHeight - 0.5) * 2;
+      targetX = mouseX * 3;
+      targetY = 2 - mouseY * 1.5;
+    });
+
+    // ===== ANIMATION =====
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+
+      // Mouvement fluide de la caméra
+      currentX += (targetX - currentX) * 0.03;
+      currentY += (targetY - currentY) * 0.03;
+      camera.position.x = currentX;
+      camera.position.y = currentY;
+      camera.lookAt(0, 1, 0);
+
+      // Rotation très lente de la Terre
+      earth.rotation.y = t * 0.02;
+      atmosphere.rotation.y = t * 0.02;
+
+      renderer.render(scene, camera);
+    }
+
+    animate();
+
+    // ===== REDIMENSIONNEMENT =====
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
